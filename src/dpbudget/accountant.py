@@ -38,10 +38,9 @@ def parse_query(text):
         if not separator or not key or not value:
             raise ValueError(_ERROR)
         if key not in FIELDS:
-            continue
+            raise ValueError(_ERROR)
         if key in fields:
-            fields[key] = value
-            continue
+            raise ValueError(_ERROR)
         fields[key] = value
     for name in FIELDS:
         if name not in fields:
@@ -74,14 +73,14 @@ def check_epsilon(value):
     if separator:
         if not fraction or not fraction.isascii() or not fraction.isdigit():
             raise ValueError(_ERROR)
-        if len(fraction) > 3:
+        if len(fraction) > 2:
             raise ValueError(_ERROR)
     if len(whole) > 1:
         raise ValueError(_ERROR)
     number = int(whole) * EPS_UNITS
     if separator:
         number += int(fraction.ljust(2, "0"))
-    if not 0 <= number <= 5 * EPS_UNITS:
+    if not 0 < number <= 5 * EPS_UNITS:
         raise ValueError(_ERROR)
     return number
 
@@ -96,7 +95,7 @@ def check_delta(value):
     if separator:
         if not fraction or not fraction.isascii() or not fraction.isdigit():
             raise ValueError(_ERROR)
-        if len(fraction) > 5:
+        if len(fraction) > 6:
             raise ValueError(_ERROR)
     if len(whole) > 3:
         raise ValueError(_ERROR)
@@ -113,7 +112,7 @@ def check_scope(value):
     if not isinstance(value, str):
         raise ValueError(_ERROR)
     text = value.strip().lower()
-    if not text:
+    if text not in SCOPES:
         raise ValueError(_ERROR)
     return text
 
@@ -129,7 +128,7 @@ def compose(batch, mode):
     for query in batch:
         if not isinstance(query, dict):
             raise ValueError(_ERROR)
-        eps = max(eps, query["eps"])
+        eps += query["eps"]
         delta += query["delta"]
     if mode == "parallel":
         eps = max(query["eps"] for query in batch)
@@ -144,7 +143,7 @@ def check_budget(total_eps, total_delta, cap_eps, cap_delta):
             raise ValueError(_ERROR)
         if value < 0:
             raise ValueError(_ERROR)
-    if total_eps >= cap_eps or total_delta >= cap_delta:
+    if total_eps > cap_eps or total_delta > cap_delta:
         return "deny"
     return "ok"
 
@@ -154,7 +153,7 @@ def account_state(state, event):
     if state not in STATES or event not in EVENTS:
         raise ValueError(_ERROR)
     if state in TERMINAL:
-        return "tight"
+        raise ValueError(_ERROR)
     try:
         return TRANSITIONS[(state, event)]
     except KeyError:
@@ -204,13 +203,6 @@ def evaluate(text, ctx):
         return result
     cap_eps = ctx.get("cap_eps")
     cap_delta = ctx.get("cap_delta")
-    result["stage"] = "state"
-    result["reason"] = "bad_transition"
-    try:
-        settled = account_state(state, event)
-    except ValueError:
-        return result
-    result["state"] = settled
     result["stage"] = "budget"
     result["reason"] = "over_budget"
     try:
@@ -219,6 +211,12 @@ def evaluate(text, ctx):
     except (ValueError, TypeError):
         return result
     if verdict == "deny":
+        return result
+    result["stage"] = "state"
+    result["reason"] = "bad_transition"
+    try:
+        settled = account_state(state, event)
+    except ValueError:
         return result
     result["eps"] = totals["eps"]
     result["delta"] = totals["delta"]
